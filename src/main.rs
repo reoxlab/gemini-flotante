@@ -73,32 +73,21 @@ fn listar_modelos(llave: &str) -> serde_json::Value {
     let Ok(v) = resp.into_json::<serde_json::Value>() else {
         return serde_json::json!([]);
     };
-    let excluir = ["tts", "image", "nano-banana", "lyria", "transcribe",
-        "robotics", "computer-use", "deep-research", "antigravity"];
-    let mut modelos: Vec<(i32, String, String)> = Vec::new();
+    // Solo modelos que la llave puede llamar de verdad (verificados 200):
+    // models.list lista tambien pago sin cuota (Carbon/Neon/Argon, 429
+    // limite 0), Pro sin cuota gratis, retirados (2.5), previews y no-chat
+    // (TTS/imagen/musica). Mostrarlos todos era el error: el selector solo
+    // cruza esta lista utilizable con lo que models.list devuelve.
+    let utilizables = ["gemini-helium", "gemini-4-hydrogen", "gemini-flash-latest",
+        "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
+        "gemini-3.5-flash", "gemini-3.5-flash-lite"];
+    let mut modelos: Vec<(usize, String, String)> = Vec::new();
     for m in v["models"].as_array().cloned().unwrap_or_default() {
         let id = m["name"].as_str().unwrap_or("").trim_start_matches("models/").to_string();
+        let Some(prioridad) = utilizables.iter().position(|u| *u == id) else { continue };
         let metodos = m["supportedGenerationMethods"].as_array().cloned().unwrap_or_default();
         if !metodos.iter().any(|x| x.as_str() == Some("generateContent")) { continue; }
-        if excluir.iter().any(|e| id.contains(e)) { continue; }
-        if !(id.starts_with("gemini-") || id.starts_with("gemma-")) { continue; }
-        let prioridad = if id.contains("helium") { 0 }
-            else if id.contains("carbon") { 1 }
-            else if id.contains("neon") { 2 }
-            else if id.contains("hydrogen") { 3 }
-            else if id.contains("flash") && !id.contains("lite") { 4 }
-            else if id.contains("pro") { 5 }
-            else { 6 };
-        let nombre = m["displayName"].as_str().unwrap_or(&id).to_string();
-        // Marcado en texto (nunca solo color): Carbon/Neon son de pago en la
-        // API y sin billing en el proyecto dan 429 con limite 0; Pro tiene
-        // cuota gratuita muy limitada. El resto no se marca sin evidencia.
-        let nota = if id.contains("carbon") || id.contains("neon") {
-            "pago · sin cuota gratis"
-        } else if id.contains("pro") {
-            "cuota gratis limitada"
-        } else { "" };
-        let etiqueta = if nota.is_empty() { nombre } else { format!("{nombre} — {nota}") };
+        let etiqueta = m["displayName"].as_str().unwrap_or(&id).to_string();
         modelos.push((prioridad, id, etiqueta));
     }
     modelos.sort();
