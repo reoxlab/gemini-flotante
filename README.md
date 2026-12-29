@@ -9,7 +9,7 @@ de una pestaña del navegador.
 - **Chat API oficial**: habla con la API oficial de Gemini
   (`generativelanguage.googleapis.com`) con tu llave de Google AI Studio,
   guardada solo en tu máquina en `~/.config/gemini-flotante/config.json`
-  (modo 600). Historial propio, persistente, selector Flash/Pro.
+  (modo 600). Historial propio, persistente, selector de modelo dinámico desde models.list de tu llave.
 - **Mis chats web**: pestaña con `gemini.google.com` y sesión persistente
   propia, para ver y seguir los chats reales de tu cuenta (p. ej. AI Pro).
 
@@ -48,7 +48,7 @@ Licencia MIT. Proyecto de Reox Lab, sin afiliación con Google.
 
 Ctrl+Space abre un panel tipo Spotlight de Mac, sin ventana completa: lista **Chats** a la izquierda, caja **Preguntar** protagonista al centro y respuesta que crece debajo. Al seleccionar un chat, el panel se expande con el chat completo y la caja Preguntar abajo. Esc esconde (en la pestaña web, Esc vuelve al panel), Ctrl+B muestra/oculta Chats, Ctrl+N nuevo, Ctrl+K busca.
 
-Selectores de modelo (Flash/Pro oficiales de la API) y nivel de razonamiento (bajo/medio/alto, vía thinkingBudget oficial). Límite exacto: la API oficial no expone los modelos ni chats de la cuenta AI Pro web; por eso conviven API oficial y pestaña «Mis chats web» con sesión persistente.
+Selector de modelo poblado dinámicamente con models.list de la llave guardada (Helium, Carbon, Neon, Hydrogen, Flash, Pro y demás modelos de chat que la llave vea; TTS/imagen/música excluidos) y nivel de razonamiento (bajo/medio/alto, vía thinkingBudget oficial). Un modelo listado puede dar 429 si su cuota es cero o está agotada: el estado lo dice en texto. Límite exacto: la API oficial no expone los chats de la cuenta AI Pro web; por eso conviven API oficial y pestaña «Mis chats web» con sesión persistente.
 
 ## Mejoras del consejo Claude web + AI Studio (2026-12-29)
 
@@ -56,7 +56,7 @@ Selectores de modelo (Flash/Pro oficiales de la API) y nivel de razonamiento (ba
 - Caja Preguntar única, mismo ancho en Spotlight y chat expandido; Enter envía, Shift+Enter salto.
 - Foco con anillo de 2px; chat seleccionado con barra lateral y semibold, nunca solo color.
 - Lista «Chats locales» atenuada, 250px, plegable con Ctrl+B.
-- Selectores compactos con forma+texto: ⚡ Flash / ◆ Pro y razonamiento ▁ Bajo / ▁▃ Medio / ▁▃▆ Alto; Alt+M y Alt+R ciclan.
+- Selector de modelo dinámico (models.list de tu llave) y razonamiento ▁ Bajo / ▁▃ Medio / ▁▃▆ Alto; Alt+M y Alt+R ciclan.
 - Estados visibles en texto (generando, detenido, sin red, cuota agotada) conservando el borrador; botón Detener.
 - Identidad por modo con icono+etiqueta: ⚡ API · Local y ◆ Web · AI Pro.
 - Borde de ventana 1px con contraste y barra inferior de atajos de 28px.
