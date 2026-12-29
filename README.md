@@ -42,3 +42,10 @@ Configuración → Teclado.
    tu cuenta de Google una sola vez.
 
 Licencia MIT. Proyecto de Reox Lab, sin afiliación con Google.
+
+
+## Rediseño Spotlight (2026-12-29)
+
+Ctrl+Space abre un panel tipo Spotlight de Mac, sin ventana completa: lista **Chats** a la izquierda, caja **Preguntar** protagonista al centro y respuesta que crece debajo. Al seleccionar un chat, el panel se expande con el chat completo y la caja Preguntar abajo. Esc esconde (en la pestaña web, Esc vuelve al panel), Ctrl+B muestra/oculta Chats, Ctrl+N nuevo, Ctrl+K busca.
+
+Selectores de modelo (Flash/Pro oficiales de la API) y nivel de razonamiento (bajo/medio/alto, vía thinkingBudget oficial). Límite exacto: la API oficial no expone los modelos ni chats de la cuenta AI Pro web; por eso conviven API oficial y pestaña «Mis chats web» con sesión persistente.
