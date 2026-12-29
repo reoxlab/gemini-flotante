@@ -89,7 +89,16 @@ fn listar_modelos(llave: &str) -> serde_json::Value {
             else if id.contains("flash") && !id.contains("lite") { 4 }
             else if id.contains("pro") { 5 }
             else { 6 };
-        let etiqueta = m["displayName"].as_str().unwrap_or(&id).to_string();
+        let nombre = m["displayName"].as_str().unwrap_or(&id).to_string();
+        // Marcado en texto (nunca solo color): Carbon/Neon son de pago en la
+        // API y sin billing en el proyecto dan 429 con limite 0; Pro tiene
+        // cuota gratuita muy limitada. El resto no se marca sin evidencia.
+        let nota = if id.contains("carbon") || id.contains("neon") {
+            "pago · sin cuota gratis"
+        } else if id.contains("pro") {
+            "cuota gratis limitada"
+        } else { "" };
+        let etiqueta = if nota.is_empty() { nombre } else { format!("{nombre} — {nota}") };
         modelos.push((prioridad, id, etiqueta));
     }
     modelos.sort();
@@ -98,9 +107,36 @@ fn listar_modelos(llave: &str) -> serde_json::Value {
         .collect())
 }
 
+/// Clasifica un error HTTP de la API en estado y mensaje exacto en español.
+/// Parámetros: código HTTP, modelo y detalle crudo de Google (sin la llave).
+/// Devuelve (mensaje para la persona, estado interno para la UI/fallback).
+fn clasificar_error(codigo: u16, modelo: &str, detalle: &str) -> (String, &'static str) {
+    let d = detalle.to_lowercase();
+    if codigo == 429 {
+        // limit: 0 = modelo de pago sin billing en el proyecto: esperar no sirve.
+        if d.contains("limit: 0") || d.contains("quota_limit_value\": 0")
+            || d.contains("quota_limit_value: 0") {
+            return (format!("429 sin cuota: {modelo} es de pago en la API y tu proyecto no tiene billing (límite 0). Tu AI Pro web no cubre la API. Elige Helium/Flash o activa billing en AI Studio."), "cuota_pago");
+        }
+        if d.contains("perday") || d.contains("per day") || d.contains("daily") {
+            return (format!("429 cuota diaria agotada de {modelo} en tu proyecto API. Se reinicia a medianoche hora del Pacífico; mientras, usa otro modelo."), "cuota_dia");
+        }
+        return (format!("429 límite por minuto de {modelo}: demasiadas peticiones seguidas. Reintenté con espera corta; si sigue, espera un minuto o cambia de modelo."), "cuota_minuto");
+    }
+    if codigo == 404 {
+        return (format!("404: el modelo {modelo} no está disponible para tu llave (retirado o no habilitado). Elige otro del selector, que se puebla con models.list de tu llave."), "no_encontrado");
+    }
+    if codigo == 503 {
+        return (format!("503: {modelo} está sobrecargado en Google ahora mismo. Es temporal: reintenta en un momento o cambia de modelo."), "no_disponible");
+    }
+    (format!("Error HTTP {codigo} de la API oficial con {modelo}: {}", &detalle[..detalle.len().min(300)]), "error")
+}
+
 /// Llama a la API oficial de Gemini (generateContent) con historial propio.
-/// Parámetros: llave API, modelo e historial como JSON de contenidos.
-/// Devuelve el texto de respuesta o un mensaje de error legible.
+/// Parámetros: llave API, modelo, historial JSON y nivel de razonamiento.
+/// Devuelve el texto de respuesta o mensaje exacto, con su estado.
+/// Backoff corto (2 s y 4 s) SOLO ante 429 por minuto; cuota de pago o
+/// diaria no se reintenta, porque esperar segundos no la arregla.
 fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value, razonamiento: &str) -> (String, &'static str) {
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
@@ -108,23 +144,34 @@ fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value, razon
     let presupuesto = match razonamiento { "bajo" => 1024, "alto" => 24576, _ => 8192 };
     let cuerpo = serde_json::json!({ "contents": historial,
         "generationConfig": { "thinkingConfig": { "thinkingBudget": presupuesto } } });
-    match agente(60).post(&url)
-        .set("x-goog-api-key", llave)
-        .send_json(cuerpo)
-    {
-        Ok(resp) => match resp.into_json::<serde_json::Value>() {
-            Ok(v) => (v["candidates"][0]["content"]["parts"][0]["text"]
-                .as_str()
-                .unwrap_or("(respuesta vacía)")
-                .to_string(), "ok"),
-            Err(e) => (format!("Error leyendo respuesta: {e}"), "error"),
-        },
-        Err(ureq::Error::Status(codigo, resp)) => {
-            let detalle = resp.into_string().unwrap_or_default();
-            let estado = if codigo == 429 { "cuota" } else { "error" };
-            (format!("Error HTTP {codigo} de la API oficial: {}", &detalle[..detalle.len().min(300)]), estado)
+    let mut intento = 0u32;
+    loop {
+        intento += 1;
+        let resultado = agente(60).post(&url)
+            .set("x-goog-api-key", llave)
+            .send_json(cuerpo.clone());
+        match resultado {
+            Ok(resp) => return match resp.into_json::<serde_json::Value>() {
+                Ok(v) => (v["candidates"][0]["content"]["parts"][0]["text"]
+                    .as_str()
+                    .unwrap_or("(respuesta vacía)")
+                    .to_string(), "ok"),
+                Err(e) => (format!("Error leyendo respuesta: {e}"), "error"),
+            },
+            Err(ureq::Error::Status(codigo, resp)) => {
+                let detalle = resp.into_string().unwrap_or_default();
+                let (mensaje, estado) = clasificar_error(codigo, modelo, &detalle);
+                if estado == "cuota_minuto" && intento < 3
+                    && !CANCELADO.load(std::sync::atomic::Ordering::SeqCst) {
+                    let espera = if intento == 1 { 2 } else { 4 };
+                    eprintln!("gemini-flotante: 429/minuto en {modelo}, backoff {espera} s (intento {intento})");
+                    std::thread::sleep(std::time::Duration::from_secs(espera));
+                    continue;
+                }
+                return (mensaje, estado);
+            }
+            Err(e) => return (format!("Error de red: {e}"), "sin_red"),
         }
-        Err(e) => (format!("Error de red: {e}"), "sin_red"),
     }
 }
 
