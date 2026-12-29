@@ -49,3 +49,16 @@ Licencia MIT. Proyecto de Reox Lab, sin afiliación con Google.
 Ctrl+Space abre un panel tipo Spotlight de Mac, sin ventana completa: lista **Chats** a la izquierda, caja **Preguntar** protagonista al centro y respuesta que crece debajo. Al seleccionar un chat, el panel se expande con el chat completo y la caja Preguntar abajo. Esc esconde (en la pestaña web, Esc vuelve al panel), Ctrl+B muestra/oculta Chats, Ctrl+N nuevo, Ctrl+K busca.
 
 Selectores de modelo (Flash/Pro oficiales de la API) y nivel de razonamiento (bajo/medio/alto, vía thinkingBudget oficial). Límite exacto: la API oficial no expone los modelos ni chats de la cuenta AI Pro web; por eso conviven API oficial y pestaña «Mis chats web» con sesión persistente.
+
+## Mejoras del consejo Claude web + AI Studio (2026-12-29)
+
+- Esc en cascada: diálogo, búsqueda, generación en curso, panel de chats y al final cerrar.
+- Caja Preguntar única, mismo ancho en Spotlight y chat expandido; Enter envía, Shift+Enter salto.
+- Foco con anillo de 2px; chat seleccionado con barra lateral y semibold, nunca solo color.
+- Lista «Chats locales» atenuada, 250px, plegable con Ctrl+B.
+- Selectores compactos con forma+texto: ⚡ Flash / ◆ Pro y razonamiento ▁ Bajo / ▁▃ Medio / ▁▃▆ Alto; Alt+M y Alt+R ciclan.
+- Estados visibles en texto (generando, detenido, sin red, cuota agotada) conservando el borrador; botón Detener.
+- Identidad por modo con icono+etiqueta: ⚡ API · Local y ◆ Web · AI Pro.
+- Borde de ventana 1px con contraste y barra inferior de atajos de 28px.
+- Ctrl+Shift+C copia la última respuesta (o su bloque de código) y cierra.
+- El scroll no arrastra si subiste a leer; el borrador sobrevive cerrar y reabrir.
