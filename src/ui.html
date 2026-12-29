@@ -187,7 +187,7 @@ window.__modelos=(lista)=>{
   MODELOS=lista;
   modeloIdx=Math.max(0,MODELOS.findIndex(m=>m.id===elegido));
   pintarSelectores();
-  anunciar(MODELOS.length+" modelos de tu llave. Modelo: "+MODELOS[modeloIdx].etiqueta);
+  anunciar(MODELOS.length+" modelos utilizables de tu llave. Modelo: "+MODELOS[modeloIdx].etiqueta);
 };
 // Borrador persistente: sobrevive cerrar y reabrir la ventana.
 function guardarBorrador(){localStorage.setItem("borrador",$("entrada").value);}
