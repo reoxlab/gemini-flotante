@@ -52,6 +52,42 @@ fn guardar_llave(llave: &str) {
     }
 }
 
+/// Lista los modelos de chat que la llave puede ver (models.list oficial).
+/// Parámetro: llave API. Devuelve JSON [{id, etiqueta}] ordenado con los
+/// modelos fuertes primero; excluye TTS, imagen, música y agentes.
+fn listar_modelos(llave: &str) -> serde_json::Value {
+    let url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200";
+    let Ok(resp) = ureq::get(url).set("x-goog-api-key", llave).call() else {
+        return serde_json::json!([]);
+    };
+    let Ok(v) = resp.into_json::<serde_json::Value>() else {
+        return serde_json::json!([]);
+    };
+    let excluir = ["tts", "image", "nano-banana", "lyria", "transcribe",
+        "robotics", "computer-use", "deep-research", "antigravity"];
+    let mut modelos: Vec<(i32, String, String)> = Vec::new();
+    for m in v["models"].as_array().cloned().unwrap_or_default() {
+        let id = m["name"].as_str().unwrap_or("").trim_start_matches("models/").to_string();
+        let metodos = m["supportedGenerationMethods"].as_array().cloned().unwrap_or_default();
+        if !metodos.iter().any(|x| x.as_str() == Some("generateContent")) { continue; }
+        if excluir.iter().any(|e| id.contains(e)) { continue; }
+        if !(id.starts_with("gemini-") || id.starts_with("gemma-")) { continue; }
+        let prioridad = if id.contains("helium") { 0 }
+            else if id.contains("carbon") { 1 }
+            else if id.contains("neon") { 2 }
+            else if id.contains("hydrogen") { 3 }
+            else if id.contains("flash") && !id.contains("lite") { 4 }
+            else if id.contains("pro") { 5 }
+            else { 6 };
+        let etiqueta = m["displayName"].as_str().unwrap_or(&id).to_string();
+        modelos.push((prioridad, id, etiqueta));
+    }
+    modelos.sort();
+    serde_json::Value::Array(modelos.into_iter()
+        .map(|(_, id, etiqueta)| serde_json::json!({"id": id, "etiqueta": etiqueta}))
+        .collect())
+}
+
 /// Llama a la API oficial de Gemini (generateContent) con historial propio.
 /// Parámetros: llave API, modelo e historial como JSON de contenidos.
 /// Devuelve el texto de respuesta o un mensaje de error legible.
@@ -148,7 +184,19 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
                     pantalla.clipboard().set_text(v["texto"].as_str().unwrap_or(""));
                 }
             }
-            Some("llave") => guardar_llave(v["valor"].as_str().unwrap_or("")),
+            Some("llave") => {
+                guardar_llave(v["valor"].as_str().unwrap_or(""));
+                if let Some(vista) = vista_debil.upgrade() {
+                    let js = format!("window.__modelos({})", listar_modelos(&leer_llave()));
+                    vista.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                }
+            }
+            Some("pedir_modelos") => {
+                if let Some(vista) = vista_debil.upgrade() {
+                    let js = format!("window.__modelos({})", listar_modelos(&leer_llave()));
+                    vista.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                }
+            }
             Some("pedir_llave") => {
                 if let Some(vista) = vista_debil.upgrade() {
                     let js = format!(
