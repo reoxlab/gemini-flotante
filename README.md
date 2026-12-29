@@ -81,3 +81,11 @@ Son dos cuotas distintas y no se heredan:
   (2 s y 4 s). **429 diario**: se reinicia a medianoche hora del Pacífico.
   **404**: modelo retirado o no habilitado para tu llave. **503**: modelo
   sobrecargado en Google, temporal.
+
+## Solo modelos utilizables en el selector
+
+`models.list` lista todo lo que la llave ve, incluidos modelos de pago sin
+cuota (Carbon, Neon, Argon: 429 límite 0), Pro sin cuota gratis, retirados
+y modelos que no son de chat. El selector cruza esa lista con los modelos
+de chat verificados que la llave sí puede llamar (Helium, Hydrogen y la
+familia Flash vigente) y muestra solo esos.
