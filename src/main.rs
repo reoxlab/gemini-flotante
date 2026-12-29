@@ -55,9 +55,19 @@ fn guardar_llave(llave: &str) {
 /// Lista los modelos de chat que la llave puede ver (models.list oficial).
 /// Parámetro: llave API. Devuelve JSON [{id, etiqueta}] ordenado con los
 /// modelos fuertes primero; excluye TTS, imagen, música y agentes.
+/// Agente HTTP con timeouts duros: ninguna llamada cuelga la app años.
+/// Parámetro: segundos de timeout total de lectura. Devuelve el agente.
+fn agente(segundos: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout_read(std::time::Duration::from_secs(segundos))
+        .timeout_write(std::time::Duration::from_secs(10))
+        .build()
+}
+
 fn listar_modelos(llave: &str) -> serde_json::Value {
     let url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200";
-    let Ok(resp) = ureq::get(url).set("x-goog-api-key", llave).call() else {
+    let Ok(resp) = agente(15).get(url).set("x-goog-api-key", llave).call() else {
         return serde_json::json!([]);
     };
     let Ok(v) = resp.into_json::<serde_json::Value>() else {
@@ -98,7 +108,7 @@ fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value, razon
     let presupuesto = match razonamiento { "bajo" => 1024, "alto" => 24576, _ => 8192 };
     let cuerpo = serde_json::json!({ "contents": historial,
         "generationConfig": { "thinkingConfig": { "thinkingBudget": presupuesto } } });
-    match ureq::post(&url)
+    match agente(60).post(&url)
         .set("x-goog-api-key", llave)
         .send_json(cuerpo)
     {
@@ -116,6 +126,26 @@ fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value, razon
         }
         Err(e) => (format!("Error de red: {e}"), "sin_red"),
     }
+}
+
+/// Llama con fallback: si el modelo elegido da timeout, 429 o 503, reintenta
+/// con Helium (probado 200) y luego Flash, con razonamiento bajo para salir rápido.
+/// Parámetros: llave, modelo elegido, historial y razonamiento.
+/// Devuelve (texto, estado, modelo que respondió o último intentado).
+fn llamar_con_fallback(llave: &str, modelo: &str, historial: &serde_json::Value, razonamiento: &str) -> (String, &'static str, String) {
+    let (texto, estado) = llamar_gemini(llave, modelo, historial, razonamiento);
+    if estado == "ok" { return (texto, estado, modelo.to_string()); }
+    for respaldo in ["gemini-helium", "gemini-3.8-flash"] {
+        if respaldo == modelo { continue; }
+        eprintln!("gemini-flotante: {modelo} estado={estado}, fallback a {respaldo}");
+        let (t2, e2) = llamar_gemini(llave, respaldo, historial, "bajo");
+        if e2 == "ok" {
+            return (format!("{t2}
+
+[Respondió {respaldo}: {modelo} no respondió ({estado}).]"), "ok", respaldo.to_string());
+        }
+    }
+    (texto, estado, modelo.to_string())
 }
 
 /// Envía «toggle» a la instancia viva por el socket; true si había instancia.
@@ -184,18 +214,29 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
                     pantalla.clipboard().set_text(v["texto"].as_str().unwrap_or(""));
                 }
             }
-            Some("llave") => {
-                guardar_llave(v["valor"].as_str().unwrap_or(""));
-                if let Some(vista) = vista_debil.upgrade() {
-                    let js = format!("window.__modelos({})", listar_modelos(&leer_llave()));
-                    vista.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+            Some("llave") | Some("pedir_modelos") => {
+                if v["tipo"].as_str() == Some("llave") {
+                    guardar_llave(v["valor"].as_str().unwrap_or(""));
                 }
-            }
-            Some("pedir_modelos") => {
-                if let Some(vista) = vista_debil.upgrade() {
+                // En hilo aparte: listar modelos nunca congela la ventana.
+                let vista_debil3 = vista_debil.clone();
+                let (tx, rx) = std::sync::mpsc::channel::<String>();
+                std::thread::spawn(move || {
                     let js = format!("window.__modelos({})", listar_modelos(&leer_llave()));
-                    vista.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
-                }
+                    let _ = tx.send(js);
+                });
+                glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+                    match rx.try_recv() {
+                        Ok(js) => {
+                            if let Some(vista) = vista_debil3.upgrade() {
+                                vista.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                            }
+                            glib::ControlFlow::Break
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                        Err(_) => glib::ControlFlow::Break,
+                    }
+                });
             }
             Some("pedir_llave") => {
                 if let Some(vista) = vista_debil.upgrade() {
@@ -212,12 +253,12 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
                 let historial = v["historial"].clone();
                 let razonamiento = v["razonamiento"].as_str().unwrap_or("medio").to_string();
                 CANCELADO.store(false, std::sync::atomic::Ordering::SeqCst);
-                let (tx, rx) = std::sync::mpsc::channel::<(String, &'static str)>();
+                let (tx, rx) = std::sync::mpsc::channel::<(String, &'static str, String)>();
                 std::thread::spawn(move || {
                     let respuesta = if llave.is_empty() {
-                        ("Falta tu llave API de Google AI Studio: pégala en Ajustes.".into(), "sin_llave")
+                        ("Falta tu llave API de Google AI Studio: pégala en Ajustes.".into(), "sin_llave", modelo.clone())
                     } else {
-                        llamar_gemini(&llave, &modelo, &historial, &razonamiento)
+                        llamar_con_fallback(&llave, &modelo, &historial, &razonamiento)
                     };
                     // Si el usuario detuvo, la respuesta tardía se descarta.
                     if !CANCELADO.load(std::sync::atomic::Ordering::SeqCst) {
@@ -225,9 +266,20 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
                     }
                 });
                 let vista_debil2 = vista_debil.clone();
+                let inicio = std::time::Instant::now();
+                let mut ultimo_segundo = 0u64;
                 glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+                    // Progreso visible: segundos esperando y timeout anunciado.
+                    let seg = inicio.elapsed().as_secs();
+                    if seg != ultimo_segundo {
+                        ultimo_segundo = seg;
+                        if let Some(vista) = vista_debil2.upgrade() {
+                            let js = format!("window.__progreso && window.__progreso({seg})");
+                            vista.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                        }
+                    }
                     match rx.try_recv() {
-                        Ok((respuesta, estado)) => {
+                        Ok((respuesta, estado, _modelo)) => {
                             if let Some(vista) = vista_debil2.upgrade() {
                                 let js = format!(
                                     "window.__respuesta({}, {})",
