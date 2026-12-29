@@ -52,11 +52,13 @@ fn guardar_llave(llave: &str) {
 /// Llama a la API oficial de Gemini (generateContent) con historial propio.
 /// Parámetros: llave API, modelo e historial como JSON de contenidos.
 /// Devuelve el texto de respuesta o un mensaje de error legible.
-fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value) -> String {
+fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value, razonamiento: &str) -> String {
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
     );
-    let cuerpo = serde_json::json!({ "contents": historial });
+    let presupuesto = match razonamiento { "bajo" => 1024, "alto" => 24576, _ => 8192 };
+    let cuerpo = serde_json::json!({ "contents": historial,
+        "generationConfig": { "thinkingConfig": { "thinkingBudget": presupuesto } } });
     match ureq::post(&url)
         .set("x-goog-api-key", llave)
         .send_json(cuerpo)
@@ -90,8 +92,10 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
     let ventana = gtk4::ApplicationWindow::builder()
         .application(app)
         .title("Gemini Flotante")
-        .default_width(760)
-        .default_height(820)
+        .default_width(1020)
+        .default_height(660)
+        .decorated(false)
+        .resizable(true)
         .build();
 
     // Sesión web persistente: cookies e historial viven en el perfil local.
@@ -110,7 +114,9 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
         .build();
     vista_api.load_html(UI_HTML, Some("about:gemini-flotante"));
 
-    // Puente JS -> Rust: mensajes JSON {tipo: "chat"|"llave", ...}.
+    let pila = gtk4::Stack::new();
+    let pila_debil = pila.downgrade();
+    // Puente JS -> Rust: mensajes JSON {tipo: "chat"|"llave"|"esconder"|"web", ...}.
     let vista_debil = vista_api.downgrade();
     gestor.connect_script_message_received(Some("puente"), move |_, mensaje| {
         let texto = mensaje.to_string();
@@ -118,6 +124,8 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
             return;
         };
         match v["tipo"].as_str() {
+            Some("esconder") => { enviar_toggle(); }
+            Some("web") => { if let Some(pila) = pila_debil.upgrade() { pila.set_visible_child_name("web"); } }
             Some("llave") => guardar_llave(v["valor"].as_str().unwrap_or("")),
             Some("pedir_llave") => {
                 if let Some(vista) = vista_debil.upgrade() {
@@ -132,12 +140,13 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
                 let llave = leer_llave();
                 let modelo = v["modelo"].as_str().unwrap_or("gemini-2.5-flash").to_string();
                 let historial = v["historial"].clone();
+                let razonamiento = v["razonamiento"].as_str().unwrap_or("medio").to_string();
                 let (tx, rx) = std::sync::mpsc::channel::<String>();
                 std::thread::spawn(move || {
                     let respuesta = if llave.is_empty() {
                         "Falta tu llave API de Google AI Studio: pégala en Ajustes.".into()
                     } else {
-                        llamar_gemini(&llave, &modelo, &historial)
+                        llamar_gemini(&llave, &modelo, &historial, &razonamiento)
                     };
                     let _ = tx.send(respuesta);
                 });
@@ -170,17 +179,29 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
     let vista_web = webkit6::WebView::builder().network_session(&sesion).build();
     vista_web.load_uri("https://gemini.google.com/app");
 
-    let pila = gtk4::Stack::new();
     pila.add_titled(&vista_api, Some("api"), "Chat API oficial");
     pila.add_titled(&vista_web, Some("web"), "Mis chats web");
-    let selector = gtk4::StackSwitcher::builder().stack(&pila).build();
-    selector.set_halign(gtk4::Align::Center);
-
-    let caja = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    caja.append(&selector);
     pila.set_vexpand(true);
-    caja.append(&pila);
-    ventana.set_child(Some(&caja));
+    ventana.set_child(Some(&pila));
+    // Esc esconde desde cualquier pestaña; Ctrl+B vuelve al panel Spotlight.
+    let teclas = gtk4::EventControllerKey::new();
+    let ventana_debil = ventana.downgrade();
+    let pila_debil2 = pila.downgrade();
+    teclas.connect_key_pressed(move |_, tecla, _, estado| {
+        if tecla == gtk4::gdk::Key::Escape {
+            if let Some(p) = pila_debil2.upgrade() {
+                if p.visible_child_name().as_deref() == Some("web") {
+                    p.set_visible_child_name("api");
+                    return glib::Propagation::Stop;
+                }
+            }
+            if let Some(v) = ventana_debil.upgrade() { v.set_visible(false); }
+            return glib::Propagation::Stop;
+        }
+        let _ = estado;
+        glib::Propagation::Proceed
+    });
+    ventana.add_controller(teclas);
 
     // Cerrar esconde, no mata: la instancia vive para el atajo global.
     ventana.connect_close_request(|v| {
