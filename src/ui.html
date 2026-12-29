@@ -54,7 +54,7 @@ dialog input{width:100%;padding:.55rem;border:1px solid var(--borde);border-radi
 <main>
 <div class="barra">
 <span class="identidad" title="Chat por API oficial, historial guardado en esta máquina">⚡ API · Local</span>
-<button id="selector-modelo" class="selector" type="button" title="Cambiar modelo (Alt+M)"></button>
+<select id="selector-modelo" class="selector" title="Modelo de tu llave API (Alt+M cicla)" aria-label="Modelo"></select>
 <button id="selector-razonamiento" class="selector" type="button" title="Cambiar nivel de razonamiento (Alt+R)"></button>
 <button id="nuevo" type="button">Nuevo (Ctrl+N)</button>
 <button id="web" type="button" title="Chats reales de tu cuenta en gemini.google.com">◆ Web · AI Pro</button>
@@ -73,7 +73,7 @@ dialog input{width:100%;padding:.55rem;border:1px solid var(--borde);border-radi
 </main></div>
 <dialog id="dlg"><form method="dialog">
 <h3>Llave API oficial</h3>
-<p>La API oficial usa llave de Google AI Studio y cuotas propias, aparte de tu AI Pro web; no expone los modelos ni chats de tu cuenta AI Pro. Se guarda solo en esta máquina, modo 600.</p>
+<p>La API oficial usa llave de Google AI Studio y cuotas propias, aparte de tu AI Pro web; lista los modelos de tu llave con models.list; no expone los chats web de tu cuenta AI Pro. Se guarda solo en esta máquina, modo 600.</p>
 <input id="llave" type="password" placeholder="Pega tu llave API" autocomplete="off">
 <p><button id="guardar" value="guardar">Guardar</button> <button value="cancelar" formnovalidate>Cancelar</button></p>
 </form></dialog>
@@ -86,7 +86,9 @@ let generando=false; // true mientras la API responde; Esc o Detener lo corta
 let pegadoAbajo=true; // false si el usuario subió a leer: no arrastrar el scroll
 let ultimoEnviado=""; // para restaurar el texto si la petición falla
 // Modelos oficiales con forma+texto: ⚡ contorno Flash, ◆ sólido Pro.
-const MODELOS=[{id:"gemini-3.8-flash",etiqueta:"⚡ Flash"},{id:"gemini-pro-latest",etiqueta:"◆ Pro"}];
+// Modelos dinámicos: Rust los lista con models.list de la llave guardada.
+// Respaldo si aún no llega la lista o no hay llave.
+let MODELOS=[{id:"gemini-helium",etiqueta:"Gemini Helium"},{id:"gemini-3.8-flash",etiqueta:"Gemini 3.8 Flash"}];
 // Razonamiento con barras crecientes + texto, nunca solo color.
 const NIVELES=[{id:"bajo",etiqueta:"▁ Bajo"},{id:"medio",etiqueta:"▁▃ Medio"},{id:"alto",etiqueta:"▁▃▆ Alto"}];
 let modeloIdx=Math.max(0,MODELOS.findIndex(m=>m.id===localStorage.getItem("modelo")));
@@ -97,7 +99,12 @@ function puente(o){window.webkit.messageHandlers.puente.postMessage(JSON.stringi
 function guardar(){localStorage.setItem("chats",JSON.stringify(chats));}
 // Pinta los selectores compactos y persiste la elección.
 function pintarSelectores(){
-  $("selector-modelo").textContent=MODELOS[modeloIdx].etiqueta;
+  const sel=$("selector-modelo");
+  if(sel.options.length!==MODELOS.length||sel.dataset.firma!==MODELOS.map(m=>m.id).join(",")){
+    sel.innerHTML="";sel.dataset.firma=MODELOS.map(m=>m.id).join(",");
+    for(const m of MODELOS){const o=document.createElement("option");o.value=m.id;o.textContent=m.etiqueta;sel.append(o);}
+  }
+  sel.value=MODELOS[modeloIdx].id;
   $("selector-razonamiento").textContent=NIVELES[nivelIdx].etiqueta;
   localStorage.setItem("modelo",MODELOS[modeloIdx].id);
   localStorage.setItem("razonamiento",NIVELES[nivelIdx].id);
@@ -163,6 +170,15 @@ window.__respuesta=(texto,estado)=>{
 };
 // Rust avisa si hay llave; si no, abre Ajustes una vez.
 window.__llaveGuardada=(hay)=>{if(!hay)$("dlg").showModal();};
+// Rust entrega los modelos reales de la llave (models.list); se conserva la elección.
+window.__modelos=(lista)=>{
+  if(!Array.isArray(lista)||!lista.length)return;
+  const elegido=localStorage.getItem("modelo");
+  MODELOS=lista;
+  modeloIdx=Math.max(0,MODELOS.findIndex(m=>m.id===elegido));
+  pintarSelectores();
+  anunciar(MODELOS.length+" modelos de tu llave. Modelo: "+MODELOS[modeloIdx].etiqueta);
+};
 // Borrador persistente: sobrevive cerrar y reabrir la ventana.
 function guardarBorrador(){localStorage.setItem("borrador",$("entrada").value);}
 $("entrada").addEventListener("input",guardarBorrador);
@@ -224,8 +240,8 @@ $("nuevo").addEventListener("click",nuevo);
 $("web").addEventListener("click",()=>puente({tipo:"web"}));
 $("ajustes").addEventListener("click",()=>$("dlg").showModal());
 $("detener").addEventListener("click",detener);
-$("selector-modelo").addEventListener("click",ciclarModelo);
+$("selector-modelo").addEventListener("change",e=>{modeloIdx=Math.max(0,MODELOS.findIndex(m=>m.id===e.target.value));pintarSelectores();anunciar("Modelo: "+MODELOS[modeloIdx].etiqueta);});
 $("selector-razonamiento").addEventListener("click",ciclarNivel);
 $("guardar").addEventListener("click",()=>{const v=$("llave").value.trim();if(v)puente({tipo:"llave",valor:v});});
-pintarSelectores();pintarLista();puente({tipo:"pedir_llave"});$("entrada").focus();
+pintarSelectores();pintarLista();puente({tipo:"pedir_llave"});puente({tipo:"pedir_modelos"});$("entrada").focus();
 </script></body></html>
