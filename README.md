@@ -1,0 +1,44 @@
+# Gemini Flotante
+
+Ventana flotante de Gemini para Linux (GNOME/Wayland), en Rust con GTK4 y
+WebKitGTK. `Ctrl+Space` abre el chat, `Ctrl+Space` lo esconde, sin depender
+de una pestaña del navegador.
+
+## Qué hace
+
+- **Chat API oficial**: habla con la API oficial de Gemini
+  (`generativelanguage.googleapis.com`) con tu llave de Google AI Studio,
+  guardada solo en tu máquina en `~/.config/gemini-flotante/config.json`
+  (modo 600). Historial propio, persistente, selector Flash/Pro.
+- **Mis chats web**: pestaña con `gemini.google.com` y sesión persistente
+  propia, para ver y seguir los chats reales de tu cuenta (p. ej. AI Pro).
+
+## Límite honesto del protocolo oficial
+
+La API oficial de Google **no expone los chats web de gemini.google.com**:
+son dos superficies distintas, con cuotas distintas (AI Pro cubre la web;
+la API usa su propia cuota). Por eso la app combina ambos modos en una
+ventana, sin protocolo inverso, sin credenciales ajenas y sin scraping.
+
+## Instalar (Ubuntu/Debian)
+
+```sh
+sudo apt install libgtk-4-dev libwebkitgtk-6.0-dev pkg-config build-essential
+./instalar.sh
+```
+
+El instalador compila en release, deja el binario en `~/.local/bin`, crea el
+lanzador y el autoinicio, y registra el atajo global `Ctrl+Space` en GNOME
+apuntando a `gemini-flotante --toggle`. En Wayland no hay atajos globales
+para aplicaciones: el atajo lo pone GNOME, que es la vía soportada. Si
+`Ctrl+Space` choca con tu método de entrada (IBus), cambia el atajo en
+Configuración → Teclado.
+
+## Uso
+
+1. Abre con `Ctrl+Space` o desde el lanzador.
+2. En Ajustes pega tu llave API de Google AI Studio.
+3. Pregunta en el chat API, o cambia a «Mis chats web» e inicia sesión con
+   tu cuenta de Google una sola vez.
+
+Licencia MIT. Proyecto de Reox Lab, sin afiliación con Google.
