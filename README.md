@@ -62,3 +62,22 @@ Selector de modelo poblado dinámicamente con models.list de la llave guardada (
 - Borde de ventana 1px con contraste y barra inferior de atajos de 28px.
 - Ctrl+Shift+C copia la última respuesta (o su bloque de código) y cierra.
 - El scroll no arrastra si subiste a leer; el borrador sobrevive cerrar y reabrir.
+
+## AI Pro web vs API (llaves de Google)
+
+Son dos cuotas distintas y no se heredan:
+
+- **AI Pro web** cubre gemini.google.com y el playground de AI Studio con
+  tu cuenta (pestaña «◆ Web · AI Pro»).
+- **La API** (`generativelanguage.googleapis.com`) cobra a la cuota del
+  proyecto de tu llave de AI Studio, no a tu AI Pro. La llave va en el
+  header `x-goog-api-key`, nunca en la URL, y el selector se puebla con
+  `models.list` de tu llave: ver un modelo listado no garantiza cuota.
+- Modelos de pago en la API (p. ej. Carbon y Neon) sin billing en el
+  proyecto dan **429 con límite 0**: esperar no sirve, hay que activar
+  billing o usar Helium/Flash. La app los marca en texto en el selector
+  («pago · sin cuota gratis»).
+- **429 por minuto**: límite de ráfaga; la app reintenta con backoff corto
+  (2 s y 4 s). **429 diario**: se reinicia a medianoche hora del Pacífico.
+  **404**: modelo retirado o no habilitado para tu llave. **503**: modelo
+  sobrecargado en Google, temporal.
