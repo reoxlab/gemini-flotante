@@ -160,7 +160,7 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
             }
             Some("chat") => {
                 let llave = leer_llave();
-                let modelo = v["modelo"].as_str().unwrap_or("gemini-2.5-flash").to_string();
+                let modelo = v["modelo"].as_str().unwrap_or("gemini-3.8-flash").to_string();
                 let historial = v["historial"].clone();
                 let razonamiento = v["razonamiento"].as_str().unwrap_or("medio").to_string();
                 CANCELADO.store(false, std::sync::atomic::Ordering::SeqCst);
