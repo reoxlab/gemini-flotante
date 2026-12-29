@@ -112,7 +112,18 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
         .network_session(&sesion)
         .user_content_manager(&gestor)
         .build();
-    vista_api.load_html(UI_HTML, Some("about:gemini-flotante"));
+    // Base https local: un esquema about: propio hace que WebKitGTK muestre
+    // «The URL can not be shown» en blanco; https da origen para localStorage.
+    vista_api.load_html(UI_HTML, Some("https://localhost/gemini-flotante"));
+    vista_api.connect_load_changed(|vista, evento| {
+        if evento == webkit6::LoadEvent::Finished {
+            eprintln!("gemini-flotante: UI cargada uri={:?} titulo={:?}", vista.uri(), vista.title());
+        }
+    });
+    vista_api.connect_load_failed(|_, _, uri, error| {
+        eprintln!("gemini-flotante: fallo de carga uri={uri} error={error}");
+        false
+    });
 
     let pila = gtk4::Stack::new();
     let pila_debil = pila.downgrade();
