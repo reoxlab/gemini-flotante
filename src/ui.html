@@ -159,6 +159,11 @@ window.__respuesta=(texto,estado)=>{
   if(estado&&estado!=="ok"){
     const textos={sin_red:"Sin red: no se pudo contactar la API. Tu texto volvió a la caja.",
       cuota:"Cuota agotada de la API. Tu texto volvió a la caja.",
+      cuota_pago:"Ese modelo es de pago en la API y tu proyecto no tiene billing: tu AI Pro web no lo cubre. Tu texto volvió a la caja.",
+      cuota_dia:"Cuota diaria de la API agotada; se reinicia a medianoche hora del Pacífico. Tu texto volvió a la caja.",
+      cuota_minuto:"Límite por minuto de la API, aun tras reintentar con espera corta. Espera un minuto. Tu texto volvió a la caja.",
+      no_encontrado:"Ese modelo no está disponible para tu llave. Elige otro del selector. Tu texto volvió a la caja.",
+      no_disponible:"Modelo sobrecargado en Google (503), es temporal. Tu texto volvió a la caja.",
       sin_llave:"Falta tu llave API de AI Studio: pégala en Ajustes.",
       error:"Error de la API. Tu texto volvió a la caja."};
     anunciar(textos[estado]||textos.error);
