@@ -168,6 +168,11 @@ window.__respuesta=(texto,estado)=>{
   chats[actual].historial.push({role:"model",parts:[{text:texto}]});guardar();
   pintar(texto,"gemini");pintarLista();anunciar("Listo.");
 };
+// Progreso visible cada segundo: esperando, con timeout y fallback anunciados.
+window.__progreso=(seg)=>{if(!generando)return;
+  const p=document.getElementById("pensando");if(p)p.textContent="Generando… "+seg+" s";
+  anunciar(seg<60?"Generando… "+seg+" s (timeout 60 s, luego modelo de respaldo). Esc o Detener para cortar."
+    :"El modelo no respondió en 60 s: probando modelo de respaldo… "+seg+" s");};
 // Rust avisa si hay llave; si no, abre Ajustes una vez.
 window.__llaveGuardada=(hay)=>{if(!hay)$("dlg").showModal();};
 // Rust entrega los modelos reales de la llave (models.list); se conserva la elección.
