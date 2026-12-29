@@ -12,6 +12,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use webkit6::prelude::*;
 
+/// Bandera de cancelación: Detener/Esc la activa y la respuesta tardía se descarta.
+static CANCELADO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Ruta del socket Unix de control para el comando `--toggle`.
 /// Devuelve la ruta dentro del directorio de runtime del usuario.
 fn ruta_socket() -> PathBuf {
@@ -52,7 +55,7 @@ fn guardar_llave(llave: &str) {
 /// Llama a la API oficial de Gemini (generateContent) con historial propio.
 /// Parámetros: llave API, modelo e historial como JSON de contenidos.
 /// Devuelve el texto de respuesta o un mensaje de error legible.
-fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value, razonamiento: &str) -> String {
+fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value, razonamiento: &str) -> (String, &'static str) {
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
     );
@@ -64,17 +67,18 @@ fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value, razon
         .send_json(cuerpo)
     {
         Ok(resp) => match resp.into_json::<serde_json::Value>() {
-            Ok(v) => v["candidates"][0]["content"]["parts"][0]["text"]
+            Ok(v) => (v["candidates"][0]["content"]["parts"][0]["text"]
                 .as_str()
                 .unwrap_or("(respuesta vacía)")
-                .to_string(),
-            Err(e) => format!("Error leyendo respuesta: {e}"),
+                .to_string(), "ok"),
+            Err(e) => (format!("Error leyendo respuesta: {e}"), "error"),
         },
         Err(ureq::Error::Status(codigo, resp)) => {
             let detalle = resp.into_string().unwrap_or_default();
-            format!("Error HTTP {codigo} de la API oficial: {}", &detalle[..detalle.len().min(300)])
+            let estado = if codigo == 429 { "cuota" } else { "error" };
+            (format!("Error HTTP {codigo} de la API oficial: {}", &detalle[..detalle.len().min(300)]), estado)
         }
-        Err(e) => format!("Error de red: {e}"),
+        Err(e) => (format!("Error de red: {e}"), "sin_red"),
     }
 }
 
@@ -137,6 +141,13 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
         match v["tipo"].as_str() {
             Some("esconder") => { enviar_toggle(); }
             Some("web") => { if let Some(pila) = pila_debil.upgrade() { pila.set_visible_child_name("web"); } }
+            Some("detener") => CANCELADO.store(true, std::sync::atomic::Ordering::SeqCst),
+            Some("copiar") => {
+                // Copia al portapapeles del sistema (Ctrl+Shift+C en la UI).
+                if let Some(pantalla) = gtk4::gdk::Display::default() {
+                    pantalla.clipboard().set_text(v["texto"].as_str().unwrap_or(""));
+                }
+            }
             Some("llave") => guardar_llave(v["valor"].as_str().unwrap_or("")),
             Some("pedir_llave") => {
                 if let Some(vista) = vista_debil.upgrade() {
@@ -152,23 +163,28 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
                 let modelo = v["modelo"].as_str().unwrap_or("gemini-2.5-flash").to_string();
                 let historial = v["historial"].clone();
                 let razonamiento = v["razonamiento"].as_str().unwrap_or("medio").to_string();
-                let (tx, rx) = std::sync::mpsc::channel::<String>();
+                CANCELADO.store(false, std::sync::atomic::Ordering::SeqCst);
+                let (tx, rx) = std::sync::mpsc::channel::<(String, &'static str)>();
                 std::thread::spawn(move || {
                     let respuesta = if llave.is_empty() {
-                        "Falta tu llave API de Google AI Studio: pégala en Ajustes.".into()
+                        ("Falta tu llave API de Google AI Studio: pégala en Ajustes.".into(), "sin_llave")
                     } else {
                         llamar_gemini(&llave, &modelo, &historial, &razonamiento)
                     };
-                    let _ = tx.send(respuesta);
+                    // Si el usuario detuvo, la respuesta tardía se descarta.
+                    if !CANCELADO.load(std::sync::atomic::Ordering::SeqCst) {
+                        let _ = tx.send(respuesta);
+                    }
                 });
                 let vista_debil2 = vista_debil.clone();
                 glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
                     match rx.try_recv() {
-                        Ok(respuesta) => {
+                        Ok((respuesta, estado)) => {
                             if let Some(vista) = vista_debil2.upgrade() {
                                 let js = format!(
-                                    "window.__respuesta({})",
-                                    serde_json::json!(respuesta)
+                                    "window.__respuesta({}, {})",
+                                    serde_json::json!(respuesta),
+                                    serde_json::json!(estado)
                                 );
                                 vista.evaluate_javascript(
                                     &js, None, None, None::<&gio::Cancellable>, |_| {},
@@ -193,7 +209,36 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
     pila.add_titled(&vista_api, Some("api"), "Chat API oficial");
     pila.add_titled(&vista_web, Some("web"), "Mis chats web");
     pila.set_vexpand(true);
-    ventana.set_child(Some(&pila));
+    // Barra de identidad: icono+etiqueta según modo, API·Local o Web·AI Pro.
+    let identidad = gtk4::Label::new(Some("⚡ API · Local — historial en esta máquina"));
+    identidad.set_xalign(0.0);
+    let barra_id = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    barra_id.set_margin_start(12);
+    barra_id.set_margin_top(4);
+    barra_id.set_margin_bottom(4);
+    barra_id.append(&identidad);
+    let identidad_debil = identidad.downgrade();
+    pila.connect_visible_child_notify(move |p| {
+        if let Some(etiqueta) = identidad_debil.upgrade() {
+            etiqueta.set_text(if p.visible_child_name().as_deref() == Some("web") {
+                "◆ Web · AI Pro — chats de tu cuenta (Esc vuelve)"
+            } else {
+                "⚡ API · Local — historial en esta máquina"
+            });
+        }
+    });
+    let caja = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    caja.append(&barra_id);
+    caja.append(&pila);
+    ventana.set_child(Some(&caja));
+    // Borde de ventana 1px con contraste sobre cualquier fondo.
+    let css = gtk4::CssProvider::new();
+    css.load_from_data("window { border: 1px solid alpha(@theme_fg_color, 0.55); }");
+    if let Some(pantalla) = gtk4::gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &pantalla, &css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
     // Esc esconde desde cualquier pestaña; Ctrl+B vuelve al panel Spotlight.
     let teclas = gtk4::EventControllerKey::new();
     let ventana_debil = ventana.downgrade();
@@ -206,8 +251,9 @@ fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
                     return glib::Propagation::Stop;
                 }
             }
-            if let Some(v) = ventana_debil.upgrade() { v.set_visible(false); }
-            return glib::Propagation::Stop;
+            // En la pestaña API el Esc en cascada lo maneja la UI (JS).
+            let _ = &ventana_debil;
+            return glib::Propagation::Proceed;
         }
         let _ = estado;
         glib::Propagation::Proceed
