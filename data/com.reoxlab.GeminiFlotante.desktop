@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gemini Flotante
+Comment=Chat flotante de Gemini con protocolo oficial
+Exec=gemini-flotante
+Icon=gemini-flotante
+Terminal=false
+Categories=Network;Chat;
+StartupWMClass=com.reoxlab.GeminiFlotante
