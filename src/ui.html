@@ -86,7 +86,7 @@ let generando=false; // true mientras la API responde; Esc o Detener lo corta
 let pegadoAbajo=true; // false si el usuario subió a leer: no arrastrar el scroll
 let ultimoEnviado=""; // para restaurar el texto si la petición falla
 // Modelos oficiales con forma+texto: ⚡ contorno Flash, ◆ sólido Pro.
-const MODELOS=[{id:"gemini-2.5-flash",etiqueta:"⚡ Flash"},{id:"gemini-2.5-pro",etiqueta:"◆ Pro"}];
+const MODELOS=[{id:"gemini-3.8-flash",etiqueta:"⚡ Flash"},{id:"gemini-pro-latest",etiqueta:"◆ Pro"}];
 // Razonamiento con barras crecientes + texto, nunca solo color.
 const NIVELES=[{id:"bajo",etiqueta:"▁ Bajo"},{id:"medio",etiqueta:"▁▃ Medio"},{id:"alto",etiqueta:"▁▃▆ Alto"}];
 let modeloIdx=Math.max(0,MODELOS.findIndex(m=>m.id===localStorage.getItem("modelo")));
