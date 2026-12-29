@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini Flotante</title>
+<style>
+  :root { color-scheme: light dark; --fondo:#fafafa; --superficie:#fff; --texto:#17181c;
+    --suave:#5b5e66; --borde:rgba(0,0,0,.1); --acento:#1a73e8; --burbuja:#e8f0fe; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fondo:#121316; --superficie:#1b1c20; --texto:#eceef2; --suave:#a3a7b0;
+      --borde:rgba(255,255,255,.1); --acento:#8ab4f8; --burbuja:#26324a; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.55 system-ui, sans-serif; background:var(--fondo);
+    color:var(--texto); display:flex; flex-direction:column; height:100vh; }
+  header { display:flex; gap:.5rem; align-items:center; padding:.6rem .9rem;
+    border-bottom:1px solid var(--borde); }
+  header strong { margin-right:auto; letter-spacing:.02em; }
+  select, button, input, textarea { font:inherit; color:inherit; }
+  select, button { background:var(--superficie); border:1px solid var(--borde);
+    border-radius:999px; padding:.3rem .8rem; cursor:pointer; }
+  #hilo { flex:1; overflow-y:auto; padding:1rem; display:flex; flex-direction:column; gap:.7rem; }
+  .msg { max-width:86%; padding:.65rem .9rem; border-radius:16px; white-space:pre-wrap;
+    overflow-wrap:anywhere; }
+  .yo { align-self:flex-end; background:var(--burbuja); border-bottom-right-radius:4px; }
+  .gemini { align-self:flex-start; background:var(--superficie);
+    border:1px solid var(--borde); border-bottom-left-radius:4px; }
+  .nota { align-self:center; color:var(--suave); font-size:.85em; text-align:center; }
+  form { display:flex; gap:.5rem; padding:.8rem; border-top:1px solid var(--borde); }
+  textarea { flex:1; resize:none; border:1px solid var(--borde); border-radius:14px;
+    background:var(--superficie); padding:.6rem .8rem; max-height:8rem; }
+  form button { background:var(--acento); color:#fff; border:none; padding:.6rem 1.1rem; }
+  dialog { border:1px solid var(--borde); border-radius:16px; background:var(--superficie);
+    color:var(--texto); width:min(30rem, 92vw); }
+  dialog input { width:100%; padding:.55rem; border:1px solid var(--borde);
+    border-radius:10px; background:var(--fondo); }
+  kbd { font-family:ui-monospace, monospace; font-size:.85em; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Gemini Flotante</strong>
+  <select id="modelo" aria-label="Modelo">
+    <option value="gemini-2.5-flash">Flash</option>
+    <option value="gemini-2.5-pro">Pro</option>
+  </select>
+  <button id="nuevo" type="button">Nuevo</button>
+  <button id="ajustes" type="button">Ajustes</button>
+</header>
+<main id="hilo"></main>
+<form id="forma">
+  <textarea id="entrada" rows="2" placeholder="Pregunta algo… (Enter envía, Shift+Enter salto)"
+    aria-label="Tu mensaje"></textarea>
+  <button type="submit">Enviar</button>
+</form>
+<dialog id="dlg">
+  <form method="dialog">
+    <h3>Llave API oficial</h3>
+    <p>La API oficial de Gemini usa llave de Google AI Studio y cuotas propias,
+       aparte de tu AI Pro web. Se guarda solo en esta máquina, modo 600.</p>
+    <input id="llave" type="password" placeholder="Pega tu llave API" autocomplete="off">
+    <p><button id="guardar" value="guardar">Guardar</button>
+       <button value="cancelar" formnovalidate>Cancelar</button></p>
+  </form>
+</dialog>
+<script>
+"use strict";
+const hilo = document.getElementById("hilo");
+const entrada = document.getElementById("entrada");
+let historial = JSON.parse(localStorage.getItem("historial") || "[]");
+
+// Envía un mensaje al puente Rust de la aplicación.
+function puente(obj) {
+  window.webkit.messageHandlers.puente.postMessage(JSON.stringify(obj));
+}
+// Pinta un mensaje en el hilo y baja al final.
+function pintar(texto, clase) {
+  const d = document.createElement("div");
+  d.className = "msg " + clase;
+  d.textContent = texto;
+  hilo.appendChild(d);
+  hilo.scrollTop = hilo.scrollHeight;
+  return d;
+}
+// Repinta el historial guardado al abrir.
+function repintar() {
+  hilo.innerHTML = "";
+  if (!historial.length) {
+    pintar("Chat por la API oficial de Google, con historial propio en esta máquina. " +
+      "Tus chats de gemini.google.com viven en la pestaña «Mis chats web»: " +
+      "la API oficial no los expone.", "nota");
+  }
+  for (const c of historial) {
+    pintar(c.parts[0].text, c.role === "user" ? "yo" : "gemini");
+  }
+}
+// Recibe la respuesta de Rust y la agrega al historial.
+window.__respuesta = (texto) => {
+  document.getElementById("pensando")?.remove();
+  historial.push({ role: "model", parts: [{ text: texto }] });
+  localStorage.setItem("historial", JSON.stringify(historial));
+  pintar(texto, "gemini");
+};
+// Rust avisa si ya hay llave guardada; si no, abre Ajustes una vez.
+window.__llaveGuardada = (hay) => { if (!hay) document.getElementById("dlg").showModal(); };
+
+document.getElementById("forma").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const texto = entrada.value.trim();
+  if (!texto) return;
+  entrada.value = "";
+  historial.push({ role: "user", parts: [{ text: texto }] });
+  localStorage.setItem("historial", JSON.stringify(historial));
+  pintar(texto, "yo");
+  const pensando = pintar("Pensando…", "gemini");
+  pensando.id = "pensando";
+  puente({ tipo: "chat", modelo: document.getElementById("modelo").value, historial });
+});
+entrada.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    document.getElementById("forma").requestSubmit();
+  }
+});
+document.getElementById("nuevo").addEventListener("click", () => {
+  historial = [];
+  localStorage.removeItem("historial");
+  repintar();
+});
+document.getElementById("ajustes").addEventListener("click", () =>
+  document.getElementById("dlg").showModal());
+document.getElementById("guardar").addEventListener("click", () => {
+  const valor = document.getElementById("llave").value.trim();
+  if (valor) puente({ tipo: "llave", valor });
+});
+repintar();
+puente({ tipo: "pedir_llave" });
+entrada.focus();
+</script>
+</body>
+</html>
