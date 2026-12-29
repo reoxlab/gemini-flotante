@@ -1,0 +1,248 @@
+//! Gemini Flotante: ventana flotante de Gemini para Linux.
+//!
+//! Combina ventana flotante con atajo global (Ctrl+Space vía atajo de GNOME
+//! que invoca `--toggle`), chat por la API oficial de Gemini con historial
+//! propio y pestaña web de gemini.google.com con sesión persistente para ver
+//! los chats reales de la cuenta. La API oficial no expone los chats web;
+//! por eso conviven ambos modos, sin protocolo inverso ni credenciales ajenas.
+
+use gtk4::prelude::*;
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use webkit6::prelude::*;
+
+/// Ruta del socket Unix de control para el comando `--toggle`.
+/// Devuelve la ruta dentro del directorio de runtime del usuario.
+fn ruta_socket() -> PathBuf {
+    let base = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    PathBuf::from(base).join("gemini-flotante.sock")
+}
+
+/// Ruta del archivo de configuración (llave API), modo 600 al guardarla.
+fn ruta_config() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| {
+        format!("{}/.config", std::env::var("HOME").unwrap_or_default())
+    });
+    PathBuf::from(base).join("gemini-flotante/config.json")
+}
+
+/// Lee la llave API guardada; devuelve cadena vacía si no existe todavía.
+fn leer_llave() -> String {
+    std::fs::read_to_string(ruta_config())
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["api_key"].as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+/// Guarda la llave API en el archivo de configuración con modo 600.
+fn guardar_llave(llave: &str) {
+    let ruta = ruta_config();
+    if let Some(padre) = ruta.parent() {
+        let _ = std::fs::create_dir_all(padre);
+    }
+    let contenido = serde_json::json!({ "api_key": llave }).to_string();
+    if std::fs::write(&ruta, contenido).is_ok() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+/// Llama a la API oficial de Gemini (generateContent) con historial propio.
+/// Parámetros: llave API, modelo e historial como JSON de contenidos.
+/// Devuelve el texto de respuesta o un mensaje de error legible.
+fn llamar_gemini(llave: &str, modelo: &str, historial: &serde_json::Value) -> String {
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+    );
+    let cuerpo = serde_json::json!({ "contents": historial });
+    match ureq::post(&url)
+        .set("x-goog-api-key", llave)
+        .send_json(cuerpo)
+    {
+        Ok(resp) => match resp.into_json::<serde_json::Value>() {
+            Ok(v) => v["candidates"][0]["content"]["parts"][0]["text"]
+                .as_str()
+                .unwrap_or("(respuesta vacía)")
+                .to_string(),
+            Err(e) => format!("Error leyendo respuesta: {e}"),
+        },
+        Err(ureq::Error::Status(codigo, resp)) => {
+            let detalle = resp.into_string().unwrap_or_default();
+            format!("Error HTTP {codigo} de la API oficial: {}", &detalle[..detalle.len().min(300)])
+        }
+        Err(e) => format!("Error de red: {e}"),
+    }
+}
+
+/// Envía «toggle» a la instancia viva por el socket; true si había instancia.
+fn enviar_toggle() -> bool {
+    match UnixStream::connect(ruta_socket()) {
+        Ok(mut s) => s.write_all(b"toggle").is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// Construye la ventana principal con las pestañas API y Web.
+/// Parámetro: aplicación GTK. Devuelve la ventana ya presentada.
+fn construir_ventana(app: &gtk4::Application) -> gtk4::ApplicationWindow {
+    let ventana = gtk4::ApplicationWindow::builder()
+        .application(app)
+        .title("Gemini Flotante")
+        .default_width(760)
+        .default_height(820)
+        .build();
+
+    // Sesión web persistente: cookies e historial viven en el perfil local.
+    let datos = glib::user_data_dir().join("gemini-flotante");
+    let _ = std::fs::create_dir_all(&datos);
+    let sesion = webkit6::NetworkSession::new(
+        Some(datos.join("datos").to_str().unwrap()),
+        Some(datos.join("cache").to_str().unwrap()),
+    );
+
+    // Pestaña API: interfaz local embebida con puente a Rust.
+    let gestor = webkit6::UserContentManager::new();
+    let vista_api = webkit6::WebView::builder()
+        .network_session(&sesion)
+        .user_content_manager(&gestor)
+        .build();
+    vista_api.load_html(UI_HTML, Some("about:gemini-flotante"));
+
+    // Puente JS -> Rust: mensajes JSON {tipo: "chat"|"llave", ...}.
+    let vista_debil = vista_api.downgrade();
+    gestor.connect_script_message_received(Some("puente"), move |_, mensaje| {
+        let texto = mensaje.to_string();
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&texto) else {
+            return;
+        };
+        match v["tipo"].as_str() {
+            Some("llave") => guardar_llave(v["valor"].as_str().unwrap_or("")),
+            Some("pedir_llave") => {
+                if let Some(vista) = vista_debil.upgrade() {
+                    let js = format!(
+                        "window.__llaveGuardada({})",
+                        serde_json::json!(!leer_llave().is_empty())
+                    );
+                    vista.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                }
+            }
+            Some("chat") => {
+                let llave = leer_llave();
+                let modelo = v["modelo"].as_str().unwrap_or("gemini-2.5-flash").to_string();
+                let historial = v["historial"].clone();
+                let (tx, rx) = std::sync::mpsc::channel::<String>();
+                std::thread::spawn(move || {
+                    let respuesta = if llave.is_empty() {
+                        "Falta tu llave API de Google AI Studio: pégala en Ajustes.".into()
+                    } else {
+                        llamar_gemini(&llave, &modelo, &historial)
+                    };
+                    let _ = tx.send(respuesta);
+                });
+                let vista_debil2 = vista_debil.clone();
+                glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+                    match rx.try_recv() {
+                        Ok(respuesta) => {
+                            if let Some(vista) = vista_debil2.upgrade() {
+                                let js = format!(
+                                    "window.__respuesta({})",
+                                    serde_json::json!(respuesta)
+                                );
+                                vista.evaluate_javascript(
+                                    &js, None, None, None::<&gio::Cancellable>, |_| {},
+                                );
+                            }
+                            glib::ControlFlow::Break
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                        Err(_) => glib::ControlFlow::Break,
+                    }
+                });
+            }
+            _ => {}
+        }
+    });
+    gestor.register_script_message_handler("puente", None);
+
+    // Pestaña Web: chats reales de la cuenta en gemini.google.com.
+    let vista_web = webkit6::WebView::builder().network_session(&sesion).build();
+    vista_web.load_uri("https://gemini.google.com/app");
+
+    let pila = gtk4::Stack::new();
+    pila.add_titled(&vista_api, Some("api"), "Chat API oficial");
+    pila.add_titled(&vista_web, Some("web"), "Mis chats web");
+    let selector = gtk4::StackSwitcher::builder().stack(&pila).build();
+    selector.set_halign(gtk4::Align::Center);
+
+    let caja = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    caja.append(&selector);
+    pila.set_vexpand(true);
+    caja.append(&pila);
+    ventana.set_child(Some(&caja));
+
+    // Cerrar esconde, no mata: la instancia vive para el atajo global.
+    ventana.connect_close_request(|v| {
+        v.set_visible(false);
+        glib::Propagation::Stop
+    });
+    ventana
+}
+
+/// Punto de entrada: `--toggle` alterna la instancia viva o la arranca.
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--toggle") && enviar_toggle() {
+        return;
+    }
+
+    let app = gtk4::Application::builder()
+        .application_id("com.reoxlab.GeminiFlotante")
+        .build();
+
+    app.connect_activate(|app| {
+        // Una sola ventana por proceso; reactivar solo la muestra.
+        if let Some(v) = app.active_window() {
+            v.present();
+            return;
+        }
+        let ventana = construir_ventana(app);
+        ventana.present();
+
+        // Hilo del socket: cada «toggle» muestra u oculta la ventana.
+        let ruta = ruta_socket();
+        let _ = std::fs::remove_file(&ruta);
+        if let Ok(escucha) = UnixListener::bind(&ruta) {
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                for flujo in escucha.incoming() {
+                    if let Ok(mut s) = flujo {
+                        let mut buf = [0u8; 16];
+                        let _ = s.read(&mut buf);
+                        let _ = tx.send(());
+                    }
+                }
+            });
+            let ventana_debil = ventana.downgrade();
+            glib::timeout_add_local(std::time::Duration::from_millis(150), move || {
+                while rx.try_recv().is_ok() {
+                    if let Some(v) = ventana_debil.upgrade() {
+                        if v.is_visible() {
+                            v.set_visible(false);
+                        } else {
+                            v.present();
+                        }
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+    });
+
+    // Sin argumentos GTK: --toggle ya se atendió arriba.
+    app.run_with_args::<&str>(&[]);
+}
+
+/// Interfaz local del chat API: diseño propio, tema claro/oscuro del sistema.
+const UI_HTML: &str = include_str!("ui.html");
